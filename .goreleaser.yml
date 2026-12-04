@@ -1,5 +1,9 @@
 version: 2
 project_name: sshsrv
+
+release:
+  replace_existing_artifacts: true
+
 env:
   - GO111MODULE=on
 
