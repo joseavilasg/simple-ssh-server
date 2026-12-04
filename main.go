@@ -26,10 +26,11 @@ type execMsg struct {
 }
 
 var (
-	password       = flag.String("pass", "", "SSH password")
+	password       = flag.String("pass", "", "SSH password (env: SSH_PASSWORD)")
 	username       = flag.String("user", "root", "SSH username, default is root")
 	port           = flag.String("port", "2222", "SSH port, default is 2222")
 	privateKeyPath = flag.String("key", "ssh_host_rsa_key", "Path to private key file, default is ssh_host_rsa_key")
+	keyPassphrase  = flag.String("key-pass", "", "Passphrase for the host key (env: SSH_KEY_PASSPHRASE)")
 )
 
 // getShellCommand returns the appropriate shell command based on OS
@@ -307,14 +308,19 @@ func parseDims(b []byte) (width, height int) {
 func main() {
 	flag.Parse()
 
-	if *username == "" || *password == "" {
-		log.Fatal("Username and password are required. Use -user and -pass flags")
+	loginPass := *password
+	if loginPass == "" {
+		loginPass = os.Getenv("SSH_PASSWORD")
+	}
+
+	if *username == "" || loginPass == "" {
+		log.Fatal("Username and password are required. Use -user and -pass, or set SSH_PASSWORD")
 	}
 
 	config := &ssh.ServerConfig{
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
 			if c.User() == *username &&
-				subtle.ConstantTimeCompare([]byte(*password), pass) == 1 {
+				subtle.ConstantTimeCompare([]byte(loginPass), pass) == 1 {
 				return nil, nil
 			}
 			return nil, fmt.Errorf("invalid credentials")
@@ -326,12 +332,22 @@ func main() {
 		log.Fatal("Failed to load private key: ", err)
 	}
 
-	private, err := ssh.ParsePrivateKeyWithPassphrase(privateBytes, []byte("43a0a6194a43a148557396221f636072"))
-	if err != nil {
-		log.Fatal("Failed to parse private key: ", err)
+	passphrase := *keyPassphrase
+	if passphrase == "" {
+		passphrase = os.Getenv("SSH_KEY_PASSPHRASE")
 	}
 
-	config.AddHostKey(private)
+	var signer ssh.Signer
+	if passphrase == "" {
+		signer, err = ssh.ParsePrivateKey(privateBytes)
+	} else {
+		signer, err = ssh.ParsePrivateKeyWithPassphrase(privateBytes, []byte(passphrase))
+	}
+	if err != nil {
+		log.Fatal("Failed to parse private key. If it is encrypted, set -key-pass or SSH_KEY_PASSPHRASE: ", err)
+	}
+
+	config.AddHostKey(signer)
 
 	host := fmt.Sprintf("0.0.0.0:%s", *port)
 
